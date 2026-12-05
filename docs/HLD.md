@@ -1,43 +1,12 @@
-# High-Level Design (HLD) — Azure New Resource Creation Email Notifier
+# High-Level Design — Azure Resource Creation Email Notifier
 
-## 1. Objective & Scope
-Automatically email complete resource metadata (address, type, name, resource group, location, tags) whenever any new Azure resource is created via Terraform CI/CD or live Azure control plane events.
+## Context
+In multi-team Azure subscriptions, new resources often appear without the FinOps or security team noticing until the end-of-month invoice. Relying solely on CI/CD notifications misses Portal or CLI deployments, while relying solely on Activity Logs lacks pre-apply Terraform context.
 
-## 2. Architecture & Flow Diagram
-<p align="center">
-  <img src="./architecture-pipeline-flow.svg" alt="Azure New Resource Creation Email Notifier HLD &amp; Pipeline Flow" width="100%" />
-</p>
+## Architecture Diagram
+![Architecture & Pipeline Flow](./architecture-pipeline-flow.svg)
 
-```mermaid
-flowchart LR
-    ARM["Azure Resource Write / Terraform Apply"] --> EG["Azure Event Grid Subscription"]
-    ARM --> PLAN["Terraform Plan JSON Output"]
-    EG --> WH["Webhook / Logic App Emailer"]
-    PLAN --> PARSE["parse-tf-plan.js (Filter actions=create)"]
-    PARSE --> HTML["Send-ResourceEmailReport.ps1"]
-    HTML --> MAIL["Stakeholder HTML Email Inbox"]
-```
-
-## 3. Actors & System Components
-- **Azure Resource Manager (Control Plane)**
-- **Azure Event Grid Subscription**
-- **Terraform Plan JSON Parser**
-- **SMTP Mail Relay & Stakeholders**
-
-## 4. Security, Identity & Trust Boundaries
-- Event Grid filters `Microsoft.Resources.ResourceWriteSuccess` excluding `deployments/validate` noise.
-- CI/CD parser (`parse-tf-plan.js`) strictly reads `tfplan.json` (`actions.includes("create")`) with zero direct Azure credentials required for dry-run reporting.
-- Webhook URL and SMTP credentials are marked `sensitive` / injected only via CI secrets.
-
-## 5. CI/CD Pipeline Design
-```mermaid
-flowchart LR
-    T["Trigger: Push / PR"] --> N["Step 1: node tests/run-tests.js"]
-    N --> D["Step 2: Send-ResourceEmailReport.ps1 -DryRun"]
-    D --> F["Step 3: terraform fmt -check && validate"]
-```
-
-## 6. Non-Functional Requirements & Reliability
-- **Idempotency:** All Terraform modules and dry-run/validation scripts can be re-executed safely without side effects.
-- **Auditability:** Every CI/CD execution logs exit codes, diff summaries, and policy checks in GitHub Actions (`.github/workflows/ci.yml`) and Azure DevOps (`azure-pipelines.yml`).
-- **Portability:** Validated across Linux CI runners (`ubuntu-latest`) and Windows workstations (`PowerShell` + `Git Bash`).
+## Design Choices
+1. **Dual Capture Model:** Terraform deploys a subscription-scoped `azurerm_eventgrid_event_subscription` for live ARM `ResourceWriteSuccess` events, while CI pipelines run `parse-tf-plan.js` against JSON plan artifacts so Terraform deployments get an immediate human-readable HTML breakdown.
+2. **Noise Filtering:** The Event Grid subscription uses an `advanced_filter` (`string_not_contains` on `Microsoft.Resources/deployments/validate`) so dry-run ARM validations do not spam mailboxes.
+3. **Delivery Reliability:** Event Grid retry policy is configured for `max_delivery_attempts = 10` and `event_time_to_live = 1440` minutes, and the webhook URL variable is marked `sensitive = true`.

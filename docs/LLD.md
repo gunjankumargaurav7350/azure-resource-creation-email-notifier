@@ -1,46 +1,40 @@
-# Low-Level Design (LLD) — Azure New Resource Creation Email Notifier
+# Low-Level Design — Azure Resource Creation Email Notifier
 
-## 1. Component & File Inventory
-| File / Module | Responsibility & Implementation Details |
-| :--- | :--- |
-| `terraform/main.tf` | Deploys `azurerm_resource_group`, `azurerm_log_analytics_workspace`, and subscription-scoped `azurerm_eventgrid_event_subscription` for `Microsoft.Resources.ResourceWriteSuccess`. |
-| `scripts/parse-tf-plan.js` | Node.js parser exporting `extractCreatedResources(planJson)` to isolate newly created resources from Terraform JSON plans. |
-| `scripts/Send-ResourceEmailReport.ps1` | Generates an HTML table summarizing every created resource and dispatches via `System.Net.Mail.SmtpClient` (supports `-DryRun`). |
-| `tests/sample-plan.json` & `tests/run-tests.js` | Automated Node.js assertion tests verifying parser accuracy on multi-resource plans. |
+## Terraform Resources (`terraform/main.tf`)
+- `azurerm_resource_group.notifier` — hosts audit and Event Grid components.
+- `azurerm_log_analytics_workspace.audit` — `PerGB2018` SKU, 30-day retention.
+- `azurerm_eventgrid_event_subscription.resource_created` — listens on `data.azurerm_subscription.current.id` for `Microsoft.Resources.ResourceWriteSuccess`.
 
-## 2. Detailed Execution Sequence (LLD)
+## Parser & Emailer Interface
+### `scripts/parse-tf-plan.js`
+Reads `tfplan.json`, inspects `resource_changes[]`, keeps entries where `change.actions` includes `"create"`, and emits JSON:
+```json
+{
+  "count": 2,
+  "created": [
+    { "address": "azurerm_resource_group.app", "type": "azurerm_resource_group", "name": "rg-payments-prod", "location": "centralindia", "resourceGroup": "N/A", "tags": {} }
+  ]
+}
+```
+
+### `scripts/Send-ResourceEmailReport.ps1`
+- **Parameters:** `-PlanJsonPath` (required), `-SmtpServer`, `-SmtpPort` (587), `-SmtpUser`, `-SmtpPassword`, `-EmailTo`, `-DryRun`.
+- Exits `0` immediately if `count == 0`; prints HTML output instead of sending mail when `-DryRun` is set or SMTP settings are omitted.
+
+## Execution Sequence
 ```mermaid
 sequenceDiagram
     autonumber
-    participant TF as Terraform Plan/Apply
-    participant JS as scripts/parse-tf-plan.js
+    participant TF as Terraform Plan JSON
+    participant JS as parse-tf-plan.js
     participant PS as Send-ResourceEmailReport.ps1
-    participant SMTP as SMTP Server
-    TF->>JS: Pass tfplan.json
-    JS->>JS: Filter resource_changes where change.actions includes "create"
-    JS-->>PS: JSON { count, created: [address, type, name, resourceGroup, location, tags] }
-    PS->>PS: Build HTML <table> report with timestamp
-    alt DryRun or Missing SMTP
-        PS-->>PS: Print HTML preview cleanly
-    else Live SMTP Configured
-        PS->>SMTP: Send MailMessage (SSL port 587)
+    participant SMTP as SMTP Relay
+    TF->>JS: tests/sample-plan.json
+    JS-->>PS: JSON list of created resources
+    PS->>PS: Render HTML table with tags & timestamp
+    alt DryRun / No SMTP env
+        PS-->>PS: Log preview to stdout
+    else Live SMTP
+        PS->>SMTP: Deliver SSL mail to NOTIFY_EMAIL_TO
     end
 ```
-
-## 3. Pipeline Stage Specification
-| Stage | Tooling / Script | Failure / Gate Behavior |
-| :--- | :--- | :--- |
-| Stage 1 | Node 20 & TF 1.14.7 Setup | Fails build immediately on non-zero exit code |
-| Stage 2 | run-tests.js Unit Tests | Fails build immediately on non-zero exit code |
-| Stage 3 | Email Report Dry-Run | Fails build immediately on non-zero exit code |
-| Stage 4 | TF fmt & validate | Fails build immediately on non-zero exit code |
-| Stage 5 | SMTP Email Dispatch | Fails build immediately on non-zero exit code |
-
-## 4. Error Handling & Exit Codes
-- `0` — Validation / policy check / execution succeeded cleanly.
-- `1` — Configuration syntax error, missing required inputs, or policy threshold breach.
-- `2` — Drift or operational alert condition detected (where applicable, e.g., `terraform plan -detailed-exitcode` or failed job audit).
-
-## 5. Dual CI/CD Implementation Files
-- **GitHub Actions:** `.github/workflows/ci.yml`
-- **Azure DevOps Pipelines:** `azure-pipelines.yml`
