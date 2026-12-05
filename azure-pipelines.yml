@@ -1,0 +1,20 @@
+trigger:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+steps:
+  - task: NodeTool@0
+    inputs:
+      versionSpec: '20.x'
+  - pwsh: |
+      node tests/run-tests.js
+      ./scripts/Send-ResourceEmailReport.ps1 -PlanJsonPath tests/sample-plan.json -DryRun
+    displayName: Validate Plan Parser & Email Formatter
+  - script: |
+      terraform -chdir=terraform fmt -check
+      terraform -chdir=terraform init -backend=false
+      terraform -chdir=terraform validate
+    displayName: Validate Event Grid Terraform

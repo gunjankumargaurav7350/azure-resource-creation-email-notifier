@@ -1,0 +1,32 @@
+{
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "azurerm_resource_group.app",
+      "type": "azurerm_resource_group",
+      "name": "app",
+      "change": {
+        "actions": ["create"],
+        "after": {
+          "name": "rg-payments-prod",
+          "location": "centralindia",
+          "tags": { "Environment": "prod", "Owner": "DevOps" }
+        }
+      }
+    },
+    {
+      "address": "azurerm_storage_account.logs",
+      "type": "azurerm_storage_account",
+      "name": "logs",
+      "change": {
+        "actions": ["create"],
+        "after": {
+          "name": "stpaymentslogs001",
+          "resource_group_name": "rg-payments-prod",
+          "location": "centralindia",
+          "tags": { "Environment": "prod" }
+        }
+      }
+    }
+  ]
+}
