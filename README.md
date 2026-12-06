@@ -49,6 +49,62 @@ node tests/run-tests.js
 ./scripts/Send-ResourceEmailReport.ps1 -PlanJsonPath tests/sample-plan.json -DryRun
 ```
 
+## Step-by-Step Execution Guide
+
+### Prerequisites
+- **Node.js** `20+`
+- **Terraform** `>= 1.6.0`
+- **PowerShell** `7+` / `5.1`
+- **Azure CLI** (`az`) & SMTP credentials for live email dispatch
+
+### Execution Steps
+
+1. **Clone the repository**
+   ```bash
+   git clone https://github.com/gunjankumargaurav7350/azure-resource-creation-email-notifier.git
+   cd azure-resource-creation-email-notifier
+   ```
+
+2. **Run Node.js parser unit tests & syntax checks**
+   ```bash
+   node --check scripts/parse-tf-plan.js
+   node tests/run-tests.js
+   ```
+
+3. **Test HTML email report generation against the sample plan (Dry-Run)**
+   ```powershell
+   ./scripts/Send-ResourceEmailReport.ps1 -PlanJsonPath "./tests/sample-plan.json" -DryRun
+   ```
+
+4. **Format, initialize, and validate Parent + Child Terraform modules**
+   ```bash
+   terraform -chdir=terraform fmt -check -recursive
+   terraform -chdir=terraform init -backend=false
+   terraform -chdir=terraform validate
+   ```
+
+5. **Generate a real Terraform plan JSON against your Azure subscription**
+   ```bash
+   az login
+   terraform -chdir=terraform plan -out=tfplan
+   terraform -chdir=terraform show -json tfplan > terraform/tfplan.json
+   node scripts/parse-tf-plan.js terraform/tfplan.json
+   ```
+
+6. **Apply infrastructure & send Live email notification**
+   ```powershell
+   terraform -chdir=terraform apply tfplan
+   $env:SMTP_SERVER     = "smtp.office365.com"
+   $env:SMTP_USER       = "alerts@company.com"
+   $env:SMTP_PASSWORD   = "<smtp-password>"
+   $env:NOTIFY_EMAIL_TO = "cloud-admins@company.com"
+   ./scripts/Send-ResourceEmailReport.ps1 -PlanJsonPath "./terraform/tfplan.json"
+   ```
+
+7. **CI/CD Automation & Teardown**
+   - CI workflows: [.github/workflows/ci.yml](./.github/workflows/ci.yml) and [azure-pipelines.yml](./azure-pipelines.yml).
+   - Destroy resources when done: `terraform -chdir=terraform destroy`.
+
 ### Module Layout
 
 `terraform/` acts as the **Parent module**, wiring `map(object(...))` inputs via `for_each` to child modules under `terraform/modules/` (`eventgrid_notifier`, `linux_vm`, `log_analytics`, `network`, `resource_group`). Compute workloads under `modules/linux_vm` default to `Canonical / 0001-com-ubuntu-server-jammy / 22_04-lts-gen2 / latest` on `Standard_D2s_v5` for consistent multi-region image availability.
