@@ -49,6 +49,10 @@ node tests/run-tests.js
 ./scripts/Send-ResourceEmailReport.ps1 -PlanJsonPath tests/sample-plan.json -DryRun
 ```
 
+### Module Layout
+
+`terraform/` acts as the **Parent module**, wiring `map(object(...))` inputs via `for_each` to child modules under `terraform/modules/` (`eventgrid_notifier`, `linux_vm`, `log_analytics`, `network`, `resource_group`). Compute workloads under `modules/linux_vm` default to `Canonical / 0001-com-ubuntu-server-jammy / 22_04-lts-gen2 / latest` on `Standard_D2s_v5` for consistent multi-region image availability.
+
 ## Design Docs
 - [High-Level Design (HLD)](./docs/HLD.md)
 - [Low-Level Design (LLD)](./docs/LLD.md)

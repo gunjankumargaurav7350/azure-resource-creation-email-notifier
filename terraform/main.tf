@@ -1,48 +1,54 @@
 data "azurerm_subscription" "current" {}
 
-resource "azurerm_resource_group" "notifier" {
-  name     = "rg-resource-notifier-${var.environment}"
-  location = var.location
+module "resource_groups" {
+  source   = "./modules/resource_group"
+  for_each = var.resource_groups
 
-  tags = {
-    Environment = var.environment
-    ManagedBy   = "Terraform"
-    Purpose     = "ResourceCreationEmailNotifier"
-  }
+  name     = each.key
+  location = coalesce(each.value.location, var.location)
+  tags     = each.value.tags
 }
 
-#checkov:skip=CKV_AZURE_51:System-assigned identity used for dead-letter access
-resource "azurerm_log_analytics_workspace" "audit" {
-  name                = "law-resource-notifier-${var.environment}"
-  location            = azurerm_resource_group.notifier.location
-  resource_group_name = azurerm_resource_group.notifier.name
-  sku                 = "PerGB2018"
-  retention_in_days   = 30
+module "log_analytics" {
+  source   = "./modules/log_analytics"
+  for_each = var.workspaces
 
-  tags = azurerm_resource_group.notifier.tags
+  name                = each.key
+  location            = module.resource_groups[each.value.resource_group_key].location
+  resource_group_name = module.resource_groups[each.value.resource_group_key].name
+  retention_in_days   = each.value.retention_in_days
+  tags                = { Environment = "prod", ManagedBy = "Terraform" }
 }
 
-resource "azurerm_eventgrid_event_subscription" "resource_created" {
-  name  = "evgs-new-resource-email-${var.environment}"
-  scope = data.azurerm_subscription.current.id
+module "networks" {
+  source   = "./modules/network"
+  for_each = var.virtual_networks
 
-  included_event_types = [
-    "Microsoft.Resources.ResourceWriteSuccess"
-  ]
+  vnet_name           = each.key
+  location            = module.resource_groups[each.value.resource_group_key].location
+  resource_group_name = module.resource_groups[each.value.resource_group_key].name
+  address_space       = each.value.address_space
+  subnets             = each.value.subnets
+  tags                = { Environment = "prod", ManagedBy = "Terraform" }
+}
 
-  advanced_filter {
-    string_not_contains {
-      key    = "data.operationName"
-      values = ["Microsoft.Resources/deployments/validate"]
-    }
-  }
+module "linux_vms" {
+  source   = "./modules/linux_vm"
+  for_each = var.virtual_machines
 
-  webhook_endpoint {
-    url = var.notification_webhook_url
-  }
+  vm_name             = each.key
+  location            = module.resource_groups[each.value.resource_group_key].location
+  resource_group_name = module.resource_groups[each.value.resource_group_key].name
+  subnet_id           = module.networks[each.value.vnet_key].subnet_ids[each.value.subnet_name]
+  size                = each.value.size
+  tags                = { Environment = "prod", ManagedBy = "Terraform" }
+}
 
-  retry_policy {
-    max_delivery_attempts = 10
-    event_time_to_live    = 1440
-  }
+module "eventgrid_notifiers" {
+  source   = "./modules/eventgrid_notifier"
+  for_each = var.event_subscriptions
+
+  subscription_name  = each.key
+  subscription_scope = data.azurerm_subscription.current.id
+  webhook_url        = var.notification_webhook_url
 }

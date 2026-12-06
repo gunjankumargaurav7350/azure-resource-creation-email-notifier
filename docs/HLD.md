@@ -1,12 +1,20 @@
 # High-Level Design — Azure Resource Creation Email Notifier
 
-## Context
-In multi-team Azure subscriptions, new resources often appear without the FinOps or security team noticing until the end-of-month invoice. Relying solely on CI/CD notifications misses Portal or CLI deployments, while relying solely on Activity Logs lacks pre-apply Terraform context.
+## Overview
+Subscription-level Event Grid resource-creation alerting paired with a Terraform plan JSON HTML email reporter across modular Azure workloads.
 
-## Architecture Diagram
-![Architecture & Pipeline Flow](./architecture-pipeline-flow.svg)
+## Parent & Child Module Architecture
+The root `terraform/` directory acts strictly as the **Parent (Composition) Layer**, iterating over typed `map(object(...))` input variables using `for_each` to invoke focused **Child Modules** under `terraform/modules/`.
 
-## Design Choices
-1. **Dual Capture Model:** Terraform deploys a subscription-scoped `azurerm_eventgrid_event_subscription` for live ARM `ResourceWriteSuccess` events, while CI pipelines run `parse-tf-plan.js` against JSON plan artifacts so Terraform deployments get an immediate human-readable HTML breakdown.
-2. **Noise Filtering:** The Event Grid subscription uses an `advanced_filter` (`string_not_contains` on `Microsoft.Resources/deployments/validate`) so dry-run ARM validations do not spam mailboxes.
-3. **Delivery Reliability:** Event Grid retry policy is configured for `max_delivery_attempts = 10` and `event_time_to_live = 1440` minutes, and the webhook URL variable is marked `sensitive = true`.
+```mermaid
+flowchart LR
+    P["Parent (terraform/)"] -->|"for_each"| RG["modules/resource_group"]
+    P -->|"for_each"| EG["modules/eventgrid_notifier"]
+    P -->|"for_each"| VM["modules/linux_vm (Ubuntu 22.04 LTS)"]
+    EG --> WH["Webhook / SMTP Emailer"]
+```
+
+## Why Parent/Child Modules with `for_each` + `map`?
+1. **No Index-Shift Destruction:** Unlike `count`, removing a middle key from a `map(object(...))` only destroys that specific resource key without cascading replacements across sibling resources.
+2. **Clear Ownership Boundaries:** Child modules own single-domain Azure resources and validation constraints, while the Parent layer wires cross-module dependencies (e.g., passing `module.resource_groups[each.value.rg_key].name` or `module.networks[each.value.vnet_key].subnet_ids`).
+3. **Cross-Region VM Image Safety:** Where Linux VMs are provisioned, child module `modules/linux_vm` uses the verified multi-region Marketplace image `Canonical / 0001-com-ubuntu-server-jammy / 22_04-lts-gen2 / latest` on `Standard_D2s_v5`, ensuring availability across regions regardless of cost tier.

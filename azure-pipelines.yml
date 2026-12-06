@@ -14,7 +14,7 @@ steps:
       ./scripts/Send-ResourceEmailReport.ps1 -PlanJsonPath tests/sample-plan.json -DryRun
     displayName: Validate Plan Parser & Email Formatter
   - script: |
-      terraform -chdir=terraform fmt -check
+      terraform -chdir=terraform fmt -check -recursive
       terraform -chdir=terraform init -backend=false
       terraform -chdir=terraform validate
     displayName: Validate Event Grid Terraform

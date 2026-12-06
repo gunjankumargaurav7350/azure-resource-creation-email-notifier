@@ -27,6 +27,6 @@ jobs:
           ./scripts/Send-ResourceEmailReport.ps1 -PlanJsonPath tests/sample-plan.json -DryRun
       - name: Validate Terraform
         run: |
-          terraform -chdir=terraform fmt -check
+          terraform -chdir=terraform fmt -check -recursive
           terraform -chdir=terraform init -backend=false
           terraform -chdir=terraform validate

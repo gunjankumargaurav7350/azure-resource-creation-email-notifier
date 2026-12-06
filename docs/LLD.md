@@ -1,40 +1,26 @@
 # Low-Level Design — Azure Resource Creation Email Notifier
 
-## Terraform Resources (`terraform/main.tf`)
-- `azurerm_resource_group.notifier` — hosts audit and Event Grid components.
-- `azurerm_log_analytics_workspace.audit` — `PerGB2018` SKU, 30-day retention.
-- `azurerm_eventgrid_event_subscription.resource_created` — listens on `data.azurerm_subscription.current.id` for `Microsoft.Resources.ResourceWriteSuccess`.
+## Parent Input Maps (`terraform/variables.tf`)
+- `var.resource_groups`, `var.workspaces`, `var.virtual_networks`, `var.virtual_machines`, `var.event_subscriptions` (`map(object(...))`)
 
-## Parser & Emailer Interface
-### `scripts/parse-tf-plan.js`
-Reads `tfplan.json`, inspects `resource_changes[]`, keeps entries where `change.actions` includes `"create"`, and emits JSON:
-```json
-{
-  "count": 2,
-  "created": [
-    { "address": "azurerm_resource_group.app", "type": "azurerm_resource_group", "name": "rg-payments-prod", "location": "centralindia", "resourceGroup": "N/A", "tags": {} }
-  ]
-}
-```
+## Child Module Inventory (`terraform/modules/`)
+| Child Module | Resources Provisioned | Key Outputs |
+| :--- | :--- | :--- |
+| `modules/resource_group` | `azurerm_resource_group` | `id`, `name`, `location` |
+| `modules/log_analytics` | `azurerm_log_analytics_workspace` | `id` |
+| `modules/network` | `azurerm_virtual_network`, `azurerm_subnet` | `vnet_id`, `subnet_ids` |
+| `modules/linux_vm` | `azurerm_network_interface`, `azurerm_linux_virtual_machine` (Ubuntu 22.04 LTS Gen2) | `vm_id`, `private_ip_address` |
+| `modules/eventgrid_notifier` | `azurerm_eventgrid_event_subscription` | `id` |
 
-### `scripts/Send-ResourceEmailReport.ps1`
-- **Parameters:** `-PlanJsonPath` (required), `-SmtpServer`, `-SmtpPort` (587), `-SmtpUser`, `-SmtpPassword`, `-EmailTo`, `-DryRun`.
-- Exits `0` immediately if `count == 0`; prints HTML output instead of sending mail when `-DryRun` is set or SMTP settings are omitted.
-
-## Execution Sequence
+## Execution & Provisioning Sequence
 ```mermaid
 sequenceDiagram
     autonumber
-    participant TF as Terraform Plan JSON
+    participant P as Parent (terraform/)
+    participant EG as modules/eventgrid_notifier
     participant JS as parse-tf-plan.js
     participant PS as Send-ResourceEmailReport.ps1
-    participant SMTP as SMTP Relay
-    TF->>JS: tests/sample-plan.json
-    JS-->>PS: JSON list of created resources
-    PS->>PS: Render HTML table with tags & timestamp
-    alt DryRun / No SMTP env
-        PS-->>PS: Log preview to stdout
-    else Live SMTP
-        PS->>SMTP: Deliver SSL mail to NOTIFY_EMAIL_TO
-    end
+    P->>EG: Deploy Event Grid subscription via for_each
+    JS->>PS: Pass newly created resources JSON
+    PS-->>PS: Render HTML report / Send SMTP mail
 ```
